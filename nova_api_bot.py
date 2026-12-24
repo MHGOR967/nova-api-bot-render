@@ -8179,7 +8179,7 @@ async def main():
     if not validate_config():
         sys.exit(1)
     init_db()
-        init_gift_db()
+    init_gift_db()
     install_bot_emoji_interceptor()
     bot = Bot(token=str(BOT_TOKEN).strip())
     dp = Dispatcher()
