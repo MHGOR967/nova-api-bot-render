@@ -18,11 +18,11 @@ from telethon.errors import (
 # ==============================================================================
 # 1. إعدادات أساسية (قم بتعديلها لتطابق إعدادات بوتك)
 # ==============================================================================
-API_ID = int(os.getenv("API_ID", "123456"))          # ضع API_ID الخاص بك
-API_HASH = os.getenv("API_HASH", "your_api_hash")    # ضع API_HASH الخاص بك
+API_ID = int(os.getenv("API_ID", "2693063"))          # ضع API_ID الخاص بك
+API_HASH = os.getenv("API_HASH", "73cce4a5374520f41053e6a2d49b99fb")    # ضع API_HASH الخاص بك
 BOT_USERNAME = "arqsmmbot"                           # يوزر البوت بدون @
-BOT_CHANNEL = "@YourChannel"                         # قناة البوت للتنبيه عند نفاد الرقم
-ADMIN_IDS = [123456789]                              # آيدي الأدمن
+BOT_CHANNEL = "@KHAIN3"                         # قناة البوت للتنبيه عند نفاد الرقم
+ADMIN_IDS = [5653088167]                              # آيدي الأدمن
 DB_PATH = "gift_numbers.db"                          # مسار قاعدة البيانات
 
 # تخزين مؤقت لجلسات تسجيل الدخول الجارية من طرف الأدمن
