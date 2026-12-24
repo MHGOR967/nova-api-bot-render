@@ -49,6 +49,18 @@ from urllib.parse import urlsplit
 import aiohttp
 from aiogram import BaseMiddleware, Bot, Dispatcher, F, Router
 from aiogram.enums import ParseMode
+from PIL import Image, ImageDraw, ImageFont
+from custom_gift_number import (
+    init_gift_db,
+    pending_admin_logins,
+    admin_start_add_number,
+    admin_handle_phone,
+    admin_handle_code,
+    admin_handle_2fa,
+    build_gift_landing_response,
+    user_press_claim,
+    user_press_refresh,
+)
 from aiogram.exceptions import TelegramBadRequest, TelegramForbiddenError, TelegramRetryAfter
 from aiogram.filters import Command, CommandStart
 from aiogram.types import BufferedInputFile, CallbackQuery, ChatMemberUpdated, InlineKeyboardButton, InlineKeyboardMarkup, LabeledPrice, Message, MessageEntity, MessageOriginUser, PreCheckoutQuery
@@ -292,7 +304,7 @@ def resolve_flag_eid(country_code: Any = "", country_iso: Any = "", name_or_flag
 
 
 def resolve_flag_emoji(country_code: Any = "", country_iso: Any = "", name_or_flag: Any = "") -> str:
-    """يرجع علم اليونيكود العادي كاحتياطي (يُحوَّل تلقائياً لعلم متحرك في النصوص)."""
+    """يرجع علم اليونيكود العادي كاحتياطي (يُحوَّل تلقائياً لعلم متحرك في النصوص)."""
     c = str(country_code or "").strip()
     if c in COUNTRY_CODE_TO_FLAG:
         return COUNTRY_CODE_TO_FLAG[c]
@@ -671,8 +683,6 @@ def set_setting(key: str, value: Any):
     raw = json.dumps(value, ensure_ascii=False)
     with _db() as conn:
         conn.execute("INSERT OR REPLACE INTO settings (k, v) VALUES (?, ?)", (key, raw))
-
-
 def ensure_user(uid: int, username: str = "", full_name: str = "", ref_uid: int = 0) -> tuple[dict, bool]:
     init_db()
     uid = int(uid)
@@ -5919,6 +5929,7 @@ async def cb_adm_panel(callback: CallbackQuery, bot: Bot):
             _btn("🎁 الهدايا والإحالة", "adm_gifts", emoji_id=ic["gift"], style="primary"),
         ],
         [_btn("🎯 إدارة مهام تجميع الرصيد", "adm_tasks", emoji_id=ic["fast"], style="success")],
+        [_btn("🎁 إضافة رقم مخصص", "adm_add_gift", emoji_id=ic["gift"], style="success")],
         [_btn("🤖 طلبات بوتات الخدمات", "adm_service_bot_requests", emoji_id=ic["api"], style="primary")],
         [_btn("🎁 مزود الخدمات المجانية — SMMNine", "adm_free_smm", emoji_id=ic["api"], style="success")],
         [_btn("💾 تصدير واستعادة نسخة", "adm_db_backup_menu", emoji_id=ic["bookmark"], style="success")],
@@ -5940,7 +5951,6 @@ async def cb_adm_panel(callback: CallbackQuery, bot: Bot):
         f"اختر الإدارة المطلوبة:",
         InlineKeyboardMarkup(inline_keyboard=rows),
     )
-
 
 @router.callback_query(F.data == "adm_db_backup_menu")
 async def cb_adm_db_backup_menu(callback: CallbackQuery):
@@ -8169,6 +8179,7 @@ async def main():
     if not validate_config():
         sys.exit(1)
     init_db()
+        init_gift_db()
     install_bot_emoji_interceptor()
     bot = Bot(token=str(BOT_TOKEN).strip())
     dp = Dispatcher()
@@ -8196,6 +8207,67 @@ async def main():
         await API.close()
         await bot.session.close()
 
+# ==============================================================================
+#  ميزة الرقم المخصص (Custom Gift Number)
+# ==============================================================================
+async def _gift_send_helper(chat_id: int, text: str, bot_instance: Bot):
+    await bot_instance.send_message(chat_id, text, parse_mode="Markdown")
+
+
+@router.callback_query(F.data == "adm_add_gift")
+async def cb_adm_add_gift(callback: CallbackQuery):
+    if not is_admin(callback.from_user.id):
+        return await callback.answer("🚫 غير مصرح لك", show_alert=True)
+    text = await admin_start_add_number(callback.from_user.id)
+    await callback.message.answer(text, parse_mode="Markdown")
+    await callback.answer()
+
+
+@router.callback_query(F.data.startswith("gift_claim:"))
+async def cb_gift_claim(callback: CallbackQuery, bot: Bot):
+    token = callback.data.split(":", 1)[1]
+    res = user_press_claim(token, callback.from_user.id)
+    kb = None
+    if res["buttons"]:
+        kb = InlineKeyboardMarkup(inline_keyboard=[
+            [_btn(b["text"], b["callback_data"], style="primary") for b in row]
+            for row in res["buttons"]
+        ])
+    try:
+        await callback.message.edit_text(res["text"], reply_markup=kb, parse_mode="Markdown")
+    except TelegramBadRequest:
+        await callback.message.answer(res["text"], reply_markup=kb, parse_mode="Markdown")
+    await callback.answer()
+
+
+@router.callback_query(F.data.startswith("gift_refresh:"))
+async def cb_gift_refresh(callback: CallbackQuery, bot: Bot):
+    token = callback.data.split(":", 1)[1]
+    async def _send(chat_id: int, text: str):
+        await _gift_send_helper(chat_id, text, bot)
+    reply = await user_press_refresh(token, callback.from_user.id, _send)
+    await callback.answer(reply, show_alert=True)
+
+
+@router.message(lambda msg: msg.from_user and msg.from_user.id in pending_admin_logins)
+async def handle_gift_admin_steps(message: Message, bot: Bot):
+    uid = message.from_user.id
+    if not is_admin(uid):
+        return
+    step = pending_admin_logins[uid]["step"]
+
+    async def _send(chat_id: int, text: str):
+        await _gift_send_helper(chat_id, text, bot)
+
+    if step == "await_phone":
+        reply = await admin_handle_phone(uid, message.text or "")
+    elif step == "await_code":
+        reply = await admin_handle_code(uid, message.text or "", _send)
+    elif step == "await_2fa":
+        reply = await admin_handle_2fa(uid, message.text or "", _send)
+    else:
+        return
+    await message.answer(reply, parse_mode="Markdown")
 
 if __name__ == "__main__":
     asyncio.run(main())
